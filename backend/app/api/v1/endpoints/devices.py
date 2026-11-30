@@ -65,9 +65,9 @@ def list_devices(current_user: dict = Depends(get_current_user)):
                 try:
                     latest_res = (
                         supabase.table("telemetry")
-                        .select("gas_ppm, temperature, humidity, flame_detected, local_alarm, timestamp")
+                        .select("gas_ppm, temperature, humidity, flame_detected, local_alarm, timestamp, is_muted")
                         .eq("device_id", device["device_id"])
-                        .order("timestamp", desc=True)
+                        .order("recorded_at", desc=True)
                         .limit(1)
                         .execute()
                     )
@@ -92,6 +92,7 @@ def list_devices(current_user: dict = Depends(get_current_user)):
                         "latest_humidity": latest.get("humidity"),
                         "latest_flame": latest.get("flame_detected", False),
                         "latest_local_alarm": latest.get("local_alarm", False),
+                        "latest_is_muted": latest.get("is_muted", False),
                         "latest_alarm": bool(
                             latest.get("flame_detected", False)
                             or (latest.get("temperature") or 0) >= float(device.get("temp_threshold") or 55)

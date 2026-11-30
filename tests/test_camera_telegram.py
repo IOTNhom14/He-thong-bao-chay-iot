@@ -10,7 +10,7 @@ from dotenv import load_dotenv
 # Nạp file .env từ thư mục hiện tại
 load_dotenv(".env")
 
-CAMERA_URL = os.getenv("CAMERA_SNAPSHOT_URL", "http://192.168.1.238:8080/shot.jpg")
+CAMERA_URL = os.getenv("CAMERA_SNAPSHOT_URL", "http://192.168.55.107:8081/video")
 BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
 CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "").strip()
 

@@ -11,11 +11,11 @@ class DeviceCreateRequest(BaseModel):
         None,
         description="ID hiện tại của ESP32 sẽ nhận lệnh cấp phát ID mới"
     )
-    camera_url: Optional[str] = Field(None, example="http://192.168.1.238:8080/shot.jpg", description="URL Camera riêng cho node này")
+    camera_url: Optional[str] = Field(None, example="http://192.168.55.107:8081/video", description="URL Camera riêng cho node này")
     assigned_user_id: Optional[str] = Field(None, description="ID người dùng quản lý thiết bị này")
 
 class DeviceCameraUpdateRequest(BaseModel):
-    camera_url: Optional[str] = Field(None, example="http://192.168.1.238:8080/shot.jpg", description="URL Camera riêng cho node")
+    camera_url: Optional[str] = Field(None, example="http://192.168.55.107:8081/video", description="URL Camera riêng cho node")
 
 
 class DeviceStatusUpdateRequest(BaseModel):

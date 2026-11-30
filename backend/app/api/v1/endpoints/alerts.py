@@ -63,7 +63,7 @@ def test_camera_alert(
     if not snapshot:
         raise HTTPException(
             status_code=502,
-            detail=f"Không thể kết nối hoặc lấy ảnh từ camera ({settings.CAMERA_SNAPSHOT_URL}). Hãy kiểm tra xem app IP Webcam trên điện thoại còn đang bật không."
+            detail=f"Không thể kết nối hoặc trích frame MJPEG từ camera ({settings.CAMERA_SNAPSHOT_URL}). Hãy kiểm tra camera và mạng."
         )
 
     test_msg = (

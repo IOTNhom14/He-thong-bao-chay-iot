@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { Navbar } from '../components/Navbar';
 import { AlarmBanner } from '../components/AlarmBanner';
@@ -47,10 +47,12 @@ export const DashboardPage: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'ONLINE' | 'OFFLINE' | 'ALARM'>('ALL');
   const [isLoading, setIsLoading] = useState(true);
   const [deviceFetchError, setDeviceFetchError] = useState<string | null>(null);
+  const fetchInFlightRef = useRef(false);
 
   // Tải danh sách thiết bị từ Gateway API
   const fetchDevices = useCallback(async () => {
-    setIsLoading(true);
+    if (fetchInFlightRef.current) return;
+    fetchInFlightRef.current = true;
     setDeviceFetchError(null);
     try {
       const data = await DeviceApi.getDevices();
@@ -66,6 +68,7 @@ export const DashboardPage: React.FC = () => {
       setDeviceFetchError(msg);
       console.error('Lỗi nạp danh sách thiết bị:', err);
     } finally {
+      fetchInFlightRef.current = false;
       setIsLoading(false);
     }
   }, []);
@@ -145,12 +148,12 @@ export const DashboardPage: React.FC = () => {
     },
   });
 
-  // Cơ chế dự phòng: cập nhật nhanh khi chưa có WebSocket Gateway.
+  // REST fallback nhẹ hơn để không phát 1 request/mỗi giây.
   useEffect(() => {
     if (!wsConnected) {
       const interval = setInterval(() => {
         fetchDevices();
-      }, 1000);
+      }, 3000);
       return () => clearInterval(interval);
     }
   }, [wsConnected, fetchDevices]);

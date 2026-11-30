@@ -7,6 +7,7 @@
 #include "DHTesp.h"
 #include <ArduinoJson.h>
 #include <time.h>
+#include <DNSServer.h>
 
 // ===================== 1. THÔNG TIN FIRMWARE & CHÂN PHẦN CỨNG (ESP32-S3) =====================
 #define FIRMWARE_VERSION "v1.0.0"
@@ -51,12 +52,18 @@ String         cfgDeviceId    = "ESP32_FIRE_001";
 String         cfgDeviceToken = "";
 String         cfgWifiSsid    = "Key";
 String         cfgWifiPass    = "keys2021";
+String         cfgWifiSsid2   = "";
+String         cfgWifiPass2   = "";
+String         cfgWifiSsid3   = "";
+String         cfgWifiPass3   = "";
 String         cfgMqttBroker  = "broker.emqx.io";
 int            cfgMqttPort    = 1883;
 String         cfgMqttUser    = "";
 String         cfgMqttPass    = "";
 LifecycleState lifecycleState = STATE_ACTIVE;
 bool           apPortalActive = false;
+bool           wifiReconnectSuppressed = false;
+DNSServer      dnsServer;
 
 // Ngưỡng báo động (Mặc định tự động hiệu chuẩn theo môi trường hoặc nhận từ UPDATE_THRESHOLD)
 float gasThresholdPpm         = 420.0;
@@ -83,6 +90,7 @@ const char* ACT_DECOMMISSION     = "DECOMMISSION_DEVICE";
 const char* ACT_PROVISION_DEVICE = "PROVISION_DEVICE";  // Admin cấp phát device_id & token mới
 const char* ACT_RECALIBRATE      = "RECALIBRATE_SENSORS";
 const char* ACT_FACTORY_RESET    = "FACTORY_RESET";
+const char* ACT_DISCONNECT_WIFI  = "DISCONNECT_WIFI";
 
 // Biến dữ liệu cảm biến
 float currentGasPpm  = 0.0;
@@ -112,6 +120,8 @@ unsigned long lastDhtReadMillis      = 0;
 unsigned long lastTelemetryMillis    = 0;
 unsigned long lastMqttRetryMillis    = 0;
 unsigned long bootBtnPressStart      = 0;
+unsigned long lastWifiRetryMillis    = 0;
+int           activeWifiSlot         = 0;
 const unsigned long SENSOR_INTERVAL    = 1000;
 const unsigned long TELEMETRY_INTERVAL = 1000; // 1 giây / lần
 
@@ -120,6 +130,7 @@ void rebuildMqttTopics();
 void evaluateEdgeAlarmLogic();
 void calibrateSensorsBaseline();
 void publishStatusOnline();
+void startTemporaryCaptivePortal();
 
 // ===================== 4. ĐIỀU KHIỂN ACTIVE BUZZER (XUẤT ÁP DC 3.3V TRỰC TIẾP) =====================
 
@@ -177,6 +188,14 @@ void loadLifecycleConfig() {
   cfgDeviceToken  = prefs.getString("token", "");
   cfgWifiSsid     = prefs.getString("ssid", "Key");
   cfgWifiPass     = prefs.getString("pass", "keys2021");
+  String nvsWifiSsid2 = prefs.getString("ssid2", "");
+  String nvsWifiPass2 = prefs.getString("pass2", "");
+  String nvsWifiSsid3 = prefs.getString("ssid3", "");
+  String nvsWifiPass3 = prefs.getString("pass3", "");
+  if (nvsWifiSsid2.length() > 0) cfgWifiSsid2 = nvsWifiSsid2;
+  if (nvsWifiPass2.length() > 0) cfgWifiPass2 = nvsWifiPass2;
+  if (nvsWifiSsid3.length() > 0) cfgWifiSsid3 = nvsWifiSsid3;
+  if (nvsWifiPass3.length() > 0) cfgWifiPass3 = nvsWifiPass3;
   cfgMqttBroker   = prefs.getString("broker", "broker.emqx.io");
   cfgMqttPort     = prefs.getInt("port", 1883);
   cfgMqttUser     = prefs.getString("m_user", "");
@@ -198,6 +217,10 @@ void saveLifecycleConfig() {
   prefs.putString("token", cfgDeviceToken);
   prefs.putString("ssid", cfgWifiSsid);
   prefs.putString("pass", cfgWifiPass);
+  prefs.putString("ssid2", cfgWifiSsid2);
+  prefs.putString("pass2", cfgWifiPass2);
+  prefs.putString("ssid3", cfgWifiSsid3);
+  prefs.putString("pass3", cfgWifiPass3);
   prefs.putString("broker", cfgMqttBroker);
   prefs.putInt("port", cfgMqttPort);
   prefs.putString("m_user", cfgMqttUser);
@@ -301,16 +324,19 @@ void evaluateEdgeAlarmLogic() {
 void handleWebRoot() {
   String html = F("<!DOCTYPE html><html><head><meta charset='utf-8'>"
                   "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-                  "<title>He Thong Bao Chay IoT - Nhom 14</title>"
-                  "<style>body{font-family:Arial,sans-serif;max-width:500px;margin:16px auto;padding:12px;background:#f0f2f5}"
-                  ".card{background:#fff;padding:16px;border-radius:10px;box-shadow:0 2px 8px rgba(0,0,0,0.08);margin-bottom:14px}"
-                  "h2,h3{margin-top:0;color:#d93025}label{display:block;margin-top:8px;font-weight:bold;font-size:13px}"
-                  "input,select{width:100%;padding:8px;margin-top:4px;box-sizing:border-box;border:1px solid #ccc;border-radius:5px}"
-                  "button{width:100%;padding:10px;margin-top:10px;border:none;border-radius:5px;color:#fff;font-weight:bold;cursor:pointer}"
-                  ".btn-green{background:#1e8e3e}.btn-orange{background:#f29900}.btn-red{background:#d93025}.btn-blue{background:#1a73e8}"
+                  "<meta name='apple-mobile-web-app-capable' content='yes'>"
+                  "<title>Cau hinh FireAlert</title>"
+                  "<style>*{box-sizing:border-box}body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;max-width:520px;margin:0 auto;padding:18px 12px;background:#f3f4f6;color:#1f2937}"
+                  ".card{background:#fff;padding:18px;border-radius:16px;box-shadow:0 4px 18px rgba(0,0,0,.10);margin-bottom:14px}"
+                  "h2,h3{margin-top:0;color:#b91c1c}label{display:block;margin-top:10px;font-weight:700;font-size:13px}"
+                  "input,select{width:100%;padding:11px;margin-top:5px;border:1px solid #d1d5db;border-radius:8px;font-size:16px}"
+                  "button{width:100%;padding:12px;margin-top:12px;border:none;border-radius:8px;color:#fff;font-weight:700;cursor:pointer}"
+                  ".btn-green{background:#15803d}.btn-orange{background:#ea580c}.btn-red{background:#dc2626}.btn-blue{background:#2563eb}"
+                  ".info{padding:10px;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;font-size:13px}"
                   "</style></head><body>");
 
-  html += "<div class='card'><h2>Edge Portal - Bao Chay IoT</h2>";
+  html += "<div class='card'><h2>Thiet lap ket noi Wi-Fi</h2>";
+  html += "<p class='info'>Nhap Wi-Fi 2.4 GHz ma ESP32 se ket noi. Sau khi luu, thiet bi se tu restart va roi khoi trang nay.</p>";
   html += "<p><b>Device ID:</b> " + cfgDeviceId + " (" + String(FIRMWARE_VERSION) + ")<br>";
   html += "<b>Vong doi (Lifecycle):</b> <span style='color:#1a73e8;font-weight:bold'>" + String(lifecycleToString(lifecycleState)) + "</span><br>";
   html += "<b>Khoi/Gas:</b> " + String(currentGasPpm, 1) + " / " + String(gasThresholdPpm, 1) + " ppm<br>";
@@ -322,6 +348,7 @@ void handleWebRoot() {
   html += "<form action='/toggle' method='POST'><button class='" + String(isAct ? "btn-orange" : "btn-green") + "'>" +
           String(isAct ? "TAM TAT THIET BI (CHUYEN SANG BAO TRI)" : "BAT THIET BI (CHUYEN SANG ACTIVE)") + "</button></form>";
   html += "<form action='/test_alarm' method='POST'><button class='btn-red'>TEST COI BAO DONG (5 GIAY)</button></form>";
+  html += "<form action='/disconnect_wifi' method='POST'><button class='btn-red'>NGAT WI-FI TAM THOI - MO CAPTIVE PORTAL</button></form>";
   html += "<form action='/recal' method='POST'><button class='btn-blue'>TU DONG LAY MOC NEN KHI GAS (CALIB)</button></form></div>";
 
   // Form Onboarding & Cấu hình thiết bị
@@ -334,6 +361,10 @@ void handleWebRoot() {
   html += "<option value='3'" + String(lifecycleState == STATE_DECOMMISSIONED ? " selected" : "") + ">DECOMMISSIONED (Thu hoi / Khoa)</option></select>";
   html += "<label>Wi-Fi SSID:</label><input name='ssid' value='" + cfgWifiSsid + "' required>";
   html += "<label>Wi-Fi Password:</label><input name='pass' type='password' value='" + cfgWifiPass + "'>";
+  html += "<label>Wi-Fi SSID du phong 1:</label><input name='ssid2' value='" + cfgWifiSsid2 + "'>";
+  html += "<label>Mat khau du phong 1:</label><input name='pass2' type='password' value='" + cfgWifiPass2 + "'>";
+  html += "<label>Wi-Fi SSID du phong 2:</label><input name='ssid3' value='" + cfgWifiSsid3 + "'>";
+  html += "<label>Mat khau du phong 2:</label><input name='pass3' type='password' value='" + cfgWifiPass3 + "'>";
   html += "<label>MQTT Broker (IP / Domain):</label><input name='broker' value='" + cfgMqttBroker + "' required>";
   html += "<label>MQTT Port:</label><input name='port' type='number' value='" + String(cfgMqttPort) + "' required>";
   html += "<label>Nguong Khoi/Gas (smoke_threshold - ppm):</label><input name='gas_thr' type='number' step='0.1' value='" + String(gasThresholdPpm, 1) + "'>";
@@ -345,6 +376,20 @@ void handleWebRoot() {
 
 void setupWebPortal() {
   webServer.on("/", HTTP_GET, handleWebRoot);
+  auto captiveRedirect = []() {
+    webServer.sendHeader("Cache-Control", "no-store");
+    webServer.sendHeader("Location", "http://192.168.4.1/");
+    webServer.send(302, "text/plain", "Redirecting to FireAlert setup");
+  };
+  webServer.on("/generate_204", HTTP_GET, captiveRedirect);
+  webServer.on("/gen_204", HTTP_GET, captiveRedirect);
+  webServer.on("/hotspot-detect.html", HTTP_GET, captiveRedirect);
+  webServer.on("/library/test/success.html", HTTP_GET, captiveRedirect);
+  webServer.on("/connecttest.txt", HTTP_GET, captiveRedirect);
+  webServer.on("/ncsi.txt", HTTP_GET, captiveRedirect);
+  webServer.on("/success.txt", HTTP_GET, captiveRedirect);
+  webServer.on("/fwlink", HTTP_GET, captiveRedirect);
+  webServer.onNotFound([]() { webServer.sendHeader("Location", "/"); webServer.send(302); });
 
   webServer.on("/toggle", HTTP_POST, []() {
     lifecycleState = (lifecycleState == STATE_ACTIVE) ? STATE_MAINTENANCE : STATE_ACTIVE;
@@ -373,6 +418,13 @@ void setupWebPortal() {
     webServer.send(303);
   });
 
+  webServer.on("/disconnect_wifi", HTTP_POST, []() {
+    startTemporaryCaptivePortal();
+    webServer.send(200, "text/html",
+                   "<h3>Da ngat Wi-Fi tam thoi.</h3>"
+                   "<p>Ket noi laptop/dien thoai vao AP va mo http://192.168.4.1</p>");
+  });
+
   webServer.on("/save", HTTP_POST, []() {
     bool reconnectNeeded = false;
     if (webServer.hasArg("dev_id") && webServer.arg("dev_id").length() > 0) {
@@ -396,6 +448,10 @@ void setupWebPortal() {
       cfgWifiPass = webServer.arg("pass");
       reconnectNeeded = true;
     }
+    if (webServer.hasArg("ssid2")) cfgWifiSsid2 = webServer.arg("ssid2");
+    if (webServer.hasArg("pass2")) cfgWifiPass2 = webServer.arg("pass2");
+    if (webServer.hasArg("ssid3")) cfgWifiSsid3 = webServer.arg("ssid3");
+    if (webServer.hasArg("pass3")) cfgWifiPass3 = webServer.arg("pass3");
     if (webServer.hasArg("broker") && webServer.arg("broker") != cfgMqttBroker) {
       cfgMqttBroker = webServer.arg("broker");
       reconnectNeeded = true;
@@ -412,6 +468,8 @@ void setupWebPortal() {
     webServer.send(200, "text/html", "<h3>Da luu cau hinh! Dang cap nhat he thong...</h3><script>setTimeout(()=>location.href='/',2000);</script>");
     if (reconnectNeeded) {
       delay(800);
+      wifiReconnectSuppressed = false;
+      WiFi.setAutoReconnect(true);
       ESP.restart();
     }
   });
@@ -422,9 +480,26 @@ void setupWebPortal() {
 void startOnboardingAccessPoint() {
   WiFi.mode(WIFI_AP_STA);
   String apName = "FireAlert-Node-" + cfgDeviceId;
-  WiFi.softAP(apName.c_str());
+  IPAddress apIP(192, 168, 4, 1);
+  IPAddress gateway(192, 168, 4, 1);
+  IPAddress subnet(255, 255, 255, 0);
+  WiFi.softAPConfig(apIP, gateway, subnet);
+  WiFi.setSleep(WIFI_PS_NONE);
+  WiFi.softAP(apName.c_str(), nullptr, 1, 0, 4);
   apPortalActive = true;
+  dnsServer.start(53, "*", IPAddress(192, 168, 4, 1));
   Serial.printf("\n[ONBOARDING AP] Phat Wi-Fi: %s | Truy cap: http://192.168.4.1\n", apName.c_str());
+}
+
+void startTemporaryCaptivePortal() {
+  wifiReconnectSuppressed = true;
+  WiFi.setAutoReconnect(false);
+  mqttClient.disconnect();
+  WiFi.disconnect(false, false);
+  delay(100);
+  startOnboardingAccessPoint();
+  beepNotification(3, 100);
+  Serial.println(F("[Wi-Fi TEST] Da ngat STA tam thoi, giu AP Captive Portal."));
 }
 
 // ===================== 9. GIAO TIẾP MQTT CHUẨN ĐẶC TẢ README.MD =====================
@@ -592,6 +667,10 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
     prefs.end();
     ESP.restart();
   }
+  else if (strcmp(action, ACT_DISCONNECT_WIFI) == 0) {
+    startTemporaryCaptivePortal();
+    publishCommandAck(cmdId, "SUCCESS", "Wi-Fi disconnected temporarily; Captive Portal active");
+  }
   else {
     publishCommandAck(cmdId, "FAILED", "Unknown action");
   }
@@ -599,19 +678,34 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
 
 // ===================== 10. KẾT NỐI WI-FI & MQTT (KÈM LWT CHUẨN README) =====================
 void connectWiFi() {
-  Serial.printf("\n[Wi-Fi] Dang ket noi toi: %s ", cfgWifiSsid.c_str());
-  WiFi.mode(WIFI_STA);
-  WiFi.begin(cfgWifiSsid.c_str(), cfgWifiPass.c_str());
+  String ssids[] = {cfgWifiSsid, cfgWifiSsid2, cfgWifiSsid3};
+  String passes[] = {cfgWifiPass, cfgWifiPass2, cfgWifiPass3};
+  WiFi.mode(WIFI_AP_STA);
+  WiFi.setAutoReconnect(true);
 
-  int retry = 0;
-  while (WiFi.status() != WL_CONNECTED && retry < 24) {
-    digitalWrite(STATUS_LED_PIN, !digitalRead(STATUS_LED_PIN));
-    delay(250);
-    Serial.print(".");
-    retry++;
+  bool connected = false;
+  for (int slot = 0; slot < 3 && !connected; slot++) {
+    if (ssids[slot].length() == 0) continue;
+    activeWifiSlot = slot;
+    Serial.printf("\n[Wi-Fi] Dang thu SSID #%d: %s ", slot + 1, ssids[slot].c_str());
+    WiFi.mode(WIFI_AP_STA);
+    WiFi.begin(ssids[slot].c_str(), passes[slot].c_str());
+
+    int retry = 0;
+    while (WiFi.status() != WL_CONNECTED && retry < 16) {
+      digitalWrite(STATUS_LED_PIN, !digitalRead(STATUS_LED_PIN));
+      delay(250);
+      Serial.print(".");
+      retry++;
+    }
+    connected = (WiFi.status() == WL_CONNECTED);
   }
 
-  if (WiFi.status() == WL_CONNECTED) {
+  if (connected) {
+    apPortalActive = false;
+    dnsServer.stop();
+    WiFi.softAPdisconnect(true);
+    WiFi.mode(WIFI_STA);
     Serial.printf("\n[Wi-Fi] THANH CONG! IP: %s (Mở trình duyệt truy cập http://%s để quản lý)\n",
                   WiFi.localIP().toString().c_str(), WiFi.localIP().toString().c_str());
     configTime(7 * 3600, 0, "pool.ntp.org", "time.nist.gov");
@@ -720,6 +814,29 @@ void setup() {
 
 void loop() {
   unsigned long now = millis();
+  if (apPortalActive) dnsServer.processNextRequest();
+  if (WiFi.status() == WL_CONNECTED && apPortalActive) {
+    apPortalActive = false;
+    dnsServer.stop();
+    WiFi.softAPdisconnect(true);
+    WiFi.mode(WIFI_STA);
+  }
+  if (!wifiReconnectSuppressed && WiFi.status() != WL_CONNECTED && now - lastWifiRetryMillis >= 30000) {
+    lastWifiRetryMillis = now;
+    Serial.println(F("\n[Wi-Fi] Mat ket noi, thu lai cac SSID da luu..."));
+    String ssids[] = {cfgWifiSsid, cfgWifiSsid2, cfgWifiSsid3};
+    String passes[] = {cfgWifiPass, cfgWifiPass2, cfgWifiPass3};
+    for (int attempt = 0; attempt < 3; attempt++) {
+      int slot = (activeWifiSlot + attempt) % 3;
+      if (ssids[slot].length() == 0) continue;
+      Serial.printf("[Wi-Fi] Thu lai SSID #%d: %s\n", slot + 1, ssids[slot].c_str());
+      WiFi.disconnect(false, false);
+      WiFi.begin(ssids[slot].c_str(), passes[slot].c_str());
+      activeWifiSlot = slot;
+      break;
+    }
+    if (!apPortalActive) startOnboardingAccessPoint();
+  }
 
   // 1. Phục vụ giao diện Web quản lý tại chỗ & Nút nhấn cứng BOOT (giữ 3s để bật AP Onboarding)
   webServer.handleClient();

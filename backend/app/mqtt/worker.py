@@ -123,12 +123,20 @@ class MQTTWorker:
         update_fields = {"last_seen": now_iso}
         if device.get("status") != "ACTIVE":
             update_fields["status"] = "ACTIVE"
-        try:
-            supabase.table("devices").update(update_fields).eq("device_id", data.device_id).execute()
-        except Exception:
-            pass
+        for attempt in range(3):
+            try:
+                supabase.table("devices").update(update_fields).eq("device_id", data.device_id).execute()
+                break
+            except Exception as exc:
+                print(f"[MQTT DB RETRY] Cập nhật thiết bị {data.device_id} lần {attempt + 1}: {exc}")
 
         # 3. Lưu trữ bản ghi telemetry vào bảng time-series
+        telemetry_timestamp = datetime.now(timezone.utc).isoformat()
+        if data.timestamp and data.timestamp >= 1700000000:
+            telemetry_timestamp = datetime.fromtimestamp(
+                int(data.timestamp), tz=timezone.utc
+            ).isoformat()
+
         telemetry_dict = {
             "device_id": data.device_id,
             "gas_ppm": data.gas_ppm,
@@ -136,12 +144,16 @@ class MQTTWorker:
             "humidity": data.humidity,
             "flame_detected": data.flame_detected,
             "local_alarm": data.local_alarm,
-            "timestamp": data.timestamp,
+            "timestamp": telemetry_timestamp,
+            "is_muted": data.is_muted,
         }
-        try:
-            supabase.table("telemetry").insert(telemetry_dict).execute()
-        except Exception:
-            pass
+        for attempt in range(3):
+            try:
+                supabase.table("telemetry").insert(telemetry_dict).execute()
+                print(f"[MQTT TELEMETRY] {data.device_id}: {telemetry_dict}")
+                break
+            except Exception as exc:
+                print(f"[MQTT DB RETRY] Lưu telemetry {data.device_id} lần {attempt + 1}: {exc}")
 
         # 4. Kích hoạt Rule Engine thẩm định cảnh báo
         rule_engine.evaluate(data, device)

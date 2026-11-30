@@ -11,8 +11,8 @@ class Settings(BaseSettings):
     TELEGRAM_CHAT_ID: str = ""
     
     # Cấu hình Camera IP / Điện thoại IP Webcam
-    CAMERA_SNAPSHOT_URL: str = "http://192.168.1.238:8080/shot.jpg"
-    CAMERA_STREAM_URL: str = "http://192.168.1.238:8080/video"
+    CAMERA_SNAPSHOT_URL: str = "http://192.168.55.107:8081/video"
+    CAMERA_STREAM_URL: str = "http://192.168.55.107:8081/video"
     CAMERA_HTTP_USERNAME: str = ""
     CAMERA_HTTP_PASSWORD: str = ""
     CAMERA_SNAPSHOT_PATH: str = "/shot.jpg"

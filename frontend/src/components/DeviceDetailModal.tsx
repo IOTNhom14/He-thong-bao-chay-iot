@@ -117,7 +117,7 @@ export const DeviceDetailModal: React.FC<DeviceDetailModalProps> = ({ device, on
   };
 
   const handleAssignPhoneCam = async () => {
-    await saveCamera('http://192.168.1.238:8080/shot.jpg');
+    await saveCamera('http://192.168.55.107:8081/video');
   };
 
   const handleUnlinkCam = async () => {

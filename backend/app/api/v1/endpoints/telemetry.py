@@ -20,7 +20,7 @@ def get_device_telemetry_history(
             supabase.table("telemetry")
             .select("*")
             .eq("device_id", device_id)
-            .order("timestamp", desc=True)
+            .order("recorded_at", desc=True)
             .limit(limit)
             .execute()
         )
