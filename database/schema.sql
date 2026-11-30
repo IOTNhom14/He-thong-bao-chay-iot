@@ -6,10 +6,14 @@
 -- 1. BANG NGUOI DUNG VA PHAN QUYEN (RBAC)
 CREATE TABLE IF NOT EXISTS public.users (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    username VARCHAR(100) UNIQUE,
     email VARCHAR(255) UNIQUE NOT NULL,
+    password_hash VARCHAR(255),
     full_name VARCHAR(255),
     role VARCHAR(50) NOT NULL DEFAULT 'VIEWER' CHECK (role IN ('ADMIN', 'OPERATOR', 'VIEWER')),
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    failed_attempts INTEGER NOT NULL DEFAULT 0,
+    locked_until TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -40,11 +44,14 @@ CREATE TABLE IF NOT EXISTS public.telemetry (
     humidity DOUBLE PRECISION,
     flame_detected BOOLEAN NOT NULL DEFAULT FALSE,
     local_alarm BOOLEAN NOT NULL DEFAULT FALSE,
-    timestamp TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    is_muted BOOLEAN NOT NULL DEFAULT FALSE,
+    timestamp TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 -- Index ho tro truy van telemetry theo thiet bi va thoi gian nhanh chong
 CREATE INDEX IF NOT EXISTS idx_telemetry_device_time ON public.telemetry (device_id, timestamp DESC);
+CREATE INDEX IF NOT EXISTS idx_telemetry_device_recorded_at ON public.telemetry (device_id, recorded_at DESC);
 
 -- 4. BANG LICH SU CANH BAO (ALERTS & EVENTS)
 CREATE TABLE IF NOT EXISTS public.alerts (
@@ -68,10 +75,14 @@ CREATE TABLE IF NOT EXISTS public.command_logs (
     action VARCHAR(100) NOT NULL,
     parameters JSONB DEFAULT '{}'::jsonb,
     status VARCHAR(50) NOT NULL DEFAULT 'SENT' CHECK (status IN ('SENT', 'ACKNOWLEDGED', 'FAILED', 'TIMEOUT')),
+    ack_message TEXT,
+    ack_at TIMESTAMPTZ,
     initiated_by UUID REFERENCES public.users(id) ON DELETE SET NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+CREATE INDEX IF NOT EXISTS idx_command_logs_device_time ON public.command_logs (device_id, created_at DESC);
 
 -- 6. BANG AUDIT LOG LUU VET THAO TAC BAO MAT (SECURITY AUDIT)
 CREATE TABLE IF NOT EXISTS public.audit_logs (
